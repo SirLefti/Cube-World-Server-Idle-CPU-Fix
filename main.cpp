@@ -5,7 +5,10 @@
 // loaded (or when nobody is connected) it keeps spinning, pinning one CPU core
 // at 100%.
 //
-// This mod hooks the tail of that loop and inserts Sleep(10) on every pass.
+// This mod hooks the tail of that loop and inserts Sleep(10) on every pass
+// that did nothing. A pass that generated a zone skips the sleep, so a
+// backlog (a player joining, or travelling into new terrain) drains without
+// waiting 10 ms between zones.
 
 // ---- build requirements -----------------------------------------------------
 #include <stdint.h>   // UINTPTR_MAX - pointer width, checked portably
@@ -23,6 +26,13 @@
 #include <windows.h>
 #include <stdio.h>
 
+// ---- tuning -----------------------------------------------------------------
+
+// ms to sleep after a generation cycle that didn't create any zones
+static const uint32_t IDLE_SLEEP_MS = 10;
+
+// ---- game facts -------------------------------------------------------------
+
 // Loop tail in Server.exe (image base 0x400000 -> VA 0x549AEF):
 //   +0x149AEF  8B 43 08     mov eax, [ebx+8]     <- hook (jmp rel32 + nop)
 //   +0x149AF2  83 C4 04     add esp, 4
@@ -32,25 +42,41 @@ static const uint32_t HOOK_OFFSET = 0x149AEF;
 static const uint32_t RETURN_OFFSET = 0x149AF5;
 static const BYTE EXPECTED_BYTES[] = { 0x8B, 0x43, 0x08, 0x83, 0xC4, 0x04 };
 
+// ---- own logic --------------------------------------------------------------
+
+extern "C" void PassSleep(uint32_t generatedZone)
+{
+    if (!generatedZone) {
+        Sleep(IDLE_SLEEP_MS);
+    }
+}
+
+// ---- hook stub --------------------------------------------------------------
+
 extern "C" {
     uint32_t jmp_back = 0;
-    uint32_t sleep_fn = 0;
 }
 
-// Naked: no prologue, so the loop's registers and stack stay untouched.
-// EFLAGS is not saved on purpose - we return to a cmp, which sets it anew.
+// Naked: no prologue, so ebp still points at the loop's frame and the pass
+// flag can be read straight off it. EFLAGS is not saved on purpose - we
+// return to a cmp, which sets it anew.
 extern "C" __attribute__((naked)) void HookStub()
 {
-    asm("add esp, 4");                          // original code
+    asm("add esp, 4");                      // original code
 
-    asm("pushad");                              // push registers to stack
-    asm("push 10");                             // push parameter for next function call
-    asm("call dword ptr [_sleep_fn]");          // call sleep (in ms), stdcall pops parameter set in the line above
-    asm("popad");                               // pops stack back to registers
+    asm("pushad");                          // push registers to stack
+    asm("movzx eax, byte ptr [ebp-0x35]");  // read flag into register (1 = a zone was generated)
+    asm("mov byte ptr [ebp-0x35], 0");      // reset flag to 0
+    asm("push eax");                        // push flag onto stack
+    asm("call _PassSleep");                 // call PassSleep with flag on stack
+    asm("add esp, 4");                      // clean up the stack
+    asm("popad");                           // pops stack back to registers
 
-    asm("mov eax, dword ptr [ebx+8]");          // original code
-    asm("jmp dword ptr [_jmp_back]");           // -> cmp byte [eax], 0
+    asm("mov eax, dword ptr [ebx+8]");      // original code
+    asm("jmp dword ptr [_jmp_back]");       // -> cmp byte [eax], 0
 }
+
+// ---- patching ---------------------------------------------------------------
 
 static bool WriteHook(BYTE* location, void* target)
 {
@@ -81,10 +107,9 @@ extern "C" __declspec(dllexport) BOOL APIENTRY DllMain(HINSTANCE hinstDLL, DWORD
         return TRUE;
     }
 
-    sleep_fn = (uint32_t)GetProcAddress(GetModuleHandle("kernel32.dll"), "Sleep");
     jmp_back = base + RETURN_OFFSET;
 
-    if (sleep_fn && WriteHook(hook, (void*)&HookStub)) {
+    if (WriteHook(hook, (void*)&HookStub)) {
         printf("[IdleCPUFix] World thread idle loop patched.\n");
     } else {
         printf("[IdleCPUFix] Failed to install hook.\n");

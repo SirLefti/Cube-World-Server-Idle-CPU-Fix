@@ -5,9 +5,11 @@ thread, that never sleeps or waits. Essentially, it forces one CPU core to run
 at 100%. This causes modern CPUs with advanced boost mechanisms to boost as
 high as they can, causing temperature hotspots and increased fan speeds.
 
-This mod injects a short sleep period into the thread after each cycle. In
-fact, the client runs a nearly identical internal server thread in
-singleplayer, but with a short sleep period included.
+This mod injects a short sleep period into the thread after each cycle that
+had nothing to do. Cycles that generated a zone skip it, so the world around
+a joining or travelling player still loads at full speed. In fact, the client
+runs a nearly identical internal server thread in singleplayer, but with a
+short sleep period included.
 
 This mod is for the **alpha** build of Cube World.
 
