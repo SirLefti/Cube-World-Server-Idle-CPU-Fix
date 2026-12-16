@@ -24,7 +24,6 @@
 #endif
 
 #include <windows.h>
-#include <stdio.h>
 
 // ---- tuning -----------------------------------------------------------------
 
@@ -103,16 +102,10 @@ extern "C" __declspec(dllexport) BOOL APIENTRY DllMain(HINSTANCE hinstDLL, DWORD
 
     // Refuse to patch anything that is not the expected Server.exe build.
     if (memcmp(hook, EXPECTED_BYTES, sizeof(EXPECTED_BYTES)) != 0) {
-        printf("[IdleCPUFix] Unexpected code at hook location, not patching. Is this Server.exe 0.1.1?\n");
         return TRUE;
     }
 
     jmp_back = base + RETURN_OFFSET;
-
-    if (WriteHook(hook, (void*)&HookStub)) {
-        printf("[IdleCPUFix] World thread idle loop patched.\n");
-    } else {
-        printf("[IdleCPUFix] Failed to install hook.\n");
-    }
+    WriteHook(hook, (void*)&HookStub);
     return TRUE;
 }
